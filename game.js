@@ -41,6 +41,14 @@ const $ = (id) => document.getElementById(id);
 function showScreen(name) {
   document.querySelectorAll(".screen").forEach((s) => s.classList.add("hidden"));
   $("screen-" + name).classList.remove("hidden");
+  // 引っぱって更新（2026-11-29）：タイトルと結果の画面だけ。配置・目隠し・対局中は動かさない
+  document.body.toggleAttribute("data-noptr", inGame());
+}
+
+// 配置〜対局のあいだ（タイトルと結果の画面以外）
+function inGame() {
+  const s = document.querySelector(".screen:not(.hidden)");
+  return !!s && s.id !== "screen-title" && s.id !== "screen-gameover";
 }
 
 function opponent(p) { return p === 1 ? 2 : 1; }
@@ -154,6 +162,7 @@ function selectedMode() {
 }
 
 function startSetup() {
+  history.pushState({ ob: "game" }, "");   // 戻る（2026-11-29）：ゲーム（配置〜対局）を1つ積む
   state.mode = selectedMode();
   state.privacy = $("privacy-toggle").checked;
   initPieces();
@@ -479,6 +488,7 @@ function endGame(winner, reason) {
   $("winner-speech").textContent = WINNER_LINES[Math.floor(Math.random() * WINNER_LINES.length)];
   showScreen("gameover");
   spawnConfetti();
+  history.replaceState({ ob: "over" }, "");   // 戻る（2026-11-29）：結果の画面で戻ると確認なしでタイトルへ
 }
 
 // 赤ちゃんが言わなそうな、大人びた勝利コメント（ランダムで表示）
@@ -551,9 +561,69 @@ function bind() {
     state.capturedFrom = { 1: [], 2: [] };
     state.winner = null;
     showScreen("title");
+    if (history.state && history.state.ob === "over") history.back();   // 戻る（2026-11-29）：履歴もタイトルへ戻す
   });
   syncPrivacyRow();
   showScreen("title");
+
+  // 戻る（2026-11-29）：配置〜対局中に端末の「戻る」→確認してタイトルへ（やめたらそのまま続ける）。
+  // 結果の画面ならそのままタイトルへ。タイトル（最初の画面）で押すと普通にアプリを閉じる
+  history.replaceState({ ob: "title" }, "");
+  window.addEventListener("popstate", (e) => {
+    if (((e.state && e.state.ob) || "title") !== "title") return;
+    if (inGame()) {
+      if (!confirm("ゲームを中断してメニューに戻りますか？")) { history.pushState({ ob: "game" }, ""); return; }
+      state.peek = false;
+      state.selected = null;
+      state.afterHandoff = null;
+    }
+    state.capturedFrom = { 1: [], 2: [] };
+    state.winner = null;
+    showScreen("title");
+  });
+
+  // 引っぱって更新（2026-11-29）：新しい版があれば入れ替えて開き直す（対局中は data-noptr で動かない）
+  pullToRefresh(() => {
+    if (inGame()) return;
+    return Promise.resolve(navigator.serviceWorker && navigator.serviceWorker.getRegistration())
+      .then((r) => r && r.update()).catch(() => {}).then(() => location.reload());
+  });
+}
+
+// 引っぱって更新（2026-11-29 本人「スマホの『戻る』と『更新』の操作を設定して」）
+// いちばん上で指を下へ引くと「離すと更新」→離すと onRefresh()。入力欄の上・2本指・横スワイプでは動かない。
+// ブラウザ自身の引っぱり更新とぶつからないよう、CSSで html { overscroll-behavior-y: none; } にしておく
+function pullToRefresh(onRefresh) {
+  const TH = 80, bar = document.createElement('div');
+  bar.setAttribute('aria-hidden', 'true');
+  bar.style.cssText = 'position:fixed;left:50%;top:0;z-index:9999;transform:translate(-50%,-60px);padding:8px 16px;border-radius:0 0 12px 12px;' +
+    'background:rgba(30,30,30,.86);color:#fff;font:600 13px/1.4 system-ui,sans-serif;letter-spacing:.04em;pointer-events:none;opacity:0;transition:none;' +
+    'padding-top:calc(8px + env(safe-area-inset-top,0px))';
+  document.body.appendChild(bar);
+  let y0 = null, x0 = 0, dy = 0, busy = false;
+  const reset = () => { bar.style.transition = 'transform .2s, opacity .2s'; bar.style.transform = 'translate(-50%,-60px)'; bar.style.opacity = '0'; };
+  addEventListener('touchstart', e => {
+    const t = e.target;
+    y0 = (!busy && e.touches.length === 1 && (document.scrollingElement || document.documentElement).scrollTop <= 0 &&
+      !(t.closest && t.closest('input,textarea,select,[contenteditable],[data-noptr]'))) ? e.touches[0].clientY : null;
+    x0 = e.touches[0].clientX; dy = 0; bar.style.transition = 'none';
+  }, { passive: true });
+  addEventListener('touchmove', e => {
+    if (y0 === null) return;
+    dy = e.touches[0].clientY - y0;
+    if (Math.abs(e.touches[0].clientX - x0) > Math.abs(dy)) { y0 = null; reset(); return; }   // 横に動かしたら引っぱりではない
+    if (dy <= 0) { bar.style.opacity = '0'; return; }
+    bar.textContent = dy > TH ? '↻ 離すと更新' : '↓ 引っぱって更新';
+    bar.style.transform = 'translate(-50%,' + (Math.min(dy, TH + 40) * 0.6 - 60) + 'px)';
+    bar.style.opacity = String(Math.min(1, dy / TH));
+  }, { passive: true });
+  addEventListener('touchend', () => {
+    if (y0 !== null && dy > TH) {
+      busy = true; bar.textContent = '更新しています…';
+      Promise.resolve().then(onRefresh).catch(() => {}).then(() => { busy = false; reset(); });
+    } else reset();
+    y0 = null; dy = 0;
+  });
 }
 
 document.addEventListener("DOMContentLoaded", bind);

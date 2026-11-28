@@ -24,6 +24,8 @@
 
 * { box-sizing: border-box; }
 
+html { overscroll-behavior-y: none; } /* ブラウザの引っぱり更新を止め、アプリの「引っぱって更新」を使う */
+
 body {
   margin: 0;
   font-family: "Hiragino Maru Gothic ProN", "Rounded Mplus 1c",
